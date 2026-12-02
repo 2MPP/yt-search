@@ -1,11 +1,7 @@
 const _cheerio = require( 'cheerio' )
-const _dasu = require( 'dasu' )
 const _parallel = require( 'async.parallellimit' )
 
-// auto follow off
-_dasu.follow = true
-_dasu.debug = false
-
+const requestPage = require( './request-page.js' )
 const { _getScripts, _findLine, _between } = require( './util.js' )
 
 const MAX_RETRY_ATTEMPTS = 3
@@ -47,8 +43,6 @@ _jp.value = function ( json, path ) {
 const DEFAULT_USER_AGENT = 'Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html) (yt-search; https://www.npmjs.com/package/yt-search)'
 
 let _userAgent = DEFAULT_USER_AGENT // mutable global user-agent
-
-const _url = require( 'url' )
 
 const _envs = {}
 Object.keys( process.env ).forEach(
@@ -329,30 +323,28 @@ function getSearchResults ( _options, callback )
 
   const uri = TEMPLATES.SEARCH_DESKTOP + queryString
 
-  const params = _url.parse( uri )
-
-  params.headers = {
+  const headers = {
     'user-agent': _userAgent,
     'accept': 'text/html',
     'accept-encoding': 'gzip',
     'accept-language': 'en-US'
   }
 
-  debug( params )
+  debug( { uri, headers } )
 
   debug( 'getting results: ' + _options.currentPage )
-  _dasu.req( params, function ( err, res, body ) {
+  requestPage( uri, headers, function ( err, res, body ) {
     if ( err ) {
       callback( err )
     } else {
-      if ( res.status !== 200 ) {
-        return callback( 'http status: ' + res.status )
+      if ( res.statusCode !== 200 ) {
+        return callback( 'http status: ' + res.statusCode )
       }
 
       if ( _debugging ) {
         const fs = require( 'fs' )
         const path = require( 'path' )
-        fs.writeFileSync( 'dasu.response', res.responseText, 'utf8' )
+        fs.writeFileSync( 'dasu.response', body, 'utf8' )
       }
 
       try {
@@ -926,29 +918,25 @@ function getVideoMetaData ( opts, callback )
   const { hl = 'en', gl = 'US' } = opts
   const uri = `https://www.youtube.com/watch?hl=${hl}&gl=${gl}&v=${videoId}`
 
-  const params = _url.parse( uri )
-
-  params.headers = {
-    'user-agent': _userAgent,
+  const headers = {
+    'user-agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_13_6) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/13.1.1 Safari/605.1.15',
     'accept': 'text/html',
     'accept-encoding': 'gzip',
     'accept-language': `${hl}-${gl}`
   }
 
-  params.headers[ 'user-agent' ] = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_13_6) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/13.1.1 Safari/605.1.15'
-
-  _dasu.req( params, function ( err, res, body ) {
+  requestPage( uri, headers, function ( err, res, body ) {
     if ( err ) {
       callback( err )
     } else {
-      if ( res.status !== 200 ) {
-        return callback( 'http status: ' + res.status )
+      if ( res.statusCode !== 200 ) {
+        return callback( 'http status: ' + res.statusCode )
       }
 
       if ( _debugging ) {
         const fs = require( 'fs' )
         const path = require( 'path' )
-        fs.writeFileSync( 'dasu.response', res.responseText, 'utf8' )
+        fs.writeFileSync( 'dasu.response', body, 'utf8' )
       }
 
       try {
@@ -1150,27 +1138,25 @@ function getPlaylistMetaData ( opts, callback )
   const { hl = 'en', gl = 'US' } = opts
   const uri = `https://www.youtube.com/playlist?hl=${hl}&gl=${gl}&list=${listId}`
 
-  const params = _url.parse( uri )
-
-  params.headers = {
+  const headers = {
     'user-agent': _userAgent,
     'accept': 'text/html',
     'accept-encoding': 'gzip',
     'accept-language': `${hl}-${gl}`
   }
 
-  _dasu.req( params, function ( err, res, body ) {
+  requestPage( uri, headers, function ( err, res, body ) {
     if ( err ) {
       callback( err )
     } else {
-      if ( res.status !== 200 ) {
-        return callback( 'http status: ' + res.status )
+      if ( res.statusCode !== 200 ) {
+        return callback( 'http status: ' + res.statusCode )
       }
 
       if ( _debugging ) {
         const fs = require( 'fs' )
         const path = require( 'path' )
-        fs.writeFileSync( 'dasu.response', res.responseText, 'utf8' )
+        fs.writeFileSync( 'dasu.response', body, 'utf8' )
       }
 
       try {
@@ -1238,19 +1224,19 @@ function _parsePlaylistInitialData ( responseText, callback )
   const size = (
     _jp.value( json, '$..sidebar.playlistSidebarRenderer.items[0]..stats[0].simpleText' ) ||
     _jp.query( json, '$..sidebar.playlistSidebarRenderer.items[0]..stats[0]..text' ).join( '' )
-  ).match( /\d+/g ).join( '' )
+  ).replace( /\D/g, '' )
 
-  // playlistVideoListRenderer contents
-  const list = _jp.query( json, '$..playlistVideoListRenderer..contents' )[ 0 ]
-
-  // TODO unused atm
-  const listHasContinuation = ( typeof list[ list.length - 1 ].continuationItemRenderer === 'object' )
-
-  // const list = _jp.query( json, '$..contents..tabs[0]..contents[0]..contents[0]..contents' )[ 0 ]
+  const list = _jp.value( json, '$..playlistVideoListRenderer.contents' ) ||
+    _jp.query( json.contents || {}, '$..sectionListRenderer.contents[*].itemSectionRenderer.contents[*]' )
   const videos = []
 
   list.forEach( function ( item ) {
-    if ( !item.playlistVideoRenderer ) return // skip
+    const lockup = item.lockupViewModel
+    if ( lockup?.contentType === 'LOCKUP_CONTENT_TYPE_VIDEO' && lockup.contentId ) {
+      videos.push( _parsePlaylistVideoLockup( lockup, listId ) )
+      return
+    }
+    if ( !item.playlistVideoRenderer ) return
 
     const json = item
 
@@ -1298,7 +1284,7 @@ function _parsePlaylistInitialData ( responseText, callback )
     _normalizeThumbnail( _jp.value( json, '$..microformat..thumbnail..url' ) ) ||
     _normalizeThumbnail( _jp.value( json, '$..microformat..thumbnails..url' ) ) ||
     _normalizeThumbnail( _jp.value( json, '$..microformat..thumbnails' ) )
-  )
+  ) || videos[ 0 ]?.thumbnail
 
   const playlist = {
     title: _jp.value( json, '$..microformat..title' ),
@@ -1306,7 +1292,7 @@ function _parsePlaylistInitialData ( responseText, callback )
 
     url: 'https://youtube.com/playlist?list=' + listId,
 
-    size: Number( size ),
+    size: Number( size || videos.length ),
     views: Number( viewCount ),
 
     // lastUpdate: lastUpdate,
@@ -1316,8 +1302,8 @@ function _parsePlaylistInitialData ( responseText, callback )
       ''
     ),
 
-    image: plthumbnail || videos[ 0 ].thumbnail,
-    thumbnail: plthumbnail || videos[ 0 ].thumbnail,
+    image: plthumbnail,
+    thumbnail: plthumbnail,
 
     // playlist items/videos
     videos: videos,
@@ -1331,6 +1317,28 @@ function _parsePlaylistInitialData ( responseText, callback )
   }
 
   callback && callback( null, playlist )
+}
+
+function _parsePlaylistVideoLockup ( lockup, listId ) {
+  const thumbnail = lockup.contentImage?.thumbnailViewModel || {}
+  const metadata = lockup.metadata?.lockupMetadataViewModel || {}
+  const author = metadata.metadata?.contentMetadataViewModel?.metadataRows?.[ 0 ]?.metadataParts?.[ 0 ]?.text || {}
+  const authorUrl = _jp.value( author, '$..webCommandMetadata.url' ) ||
+    _jp.value( author, '$..browseEndpoint.canonicalBaseUrl' )
+  const duration = _jp.query( thumbnail, '$..thumbnailBottomOverlayViewModel.badges[*].thumbnailBadgeViewModel.text' )
+    .find( label => /^\d+(?:[:.]\d+)+$/.test( label ) )
+
+  return {
+    title: metadata.title?.content || '',
+    videoId: lockup.contentId,
+    listId: listId,
+    thumbnail: _normalizeThumbnail( thumbnail.image?.sources?.[ 0 ]?.url ),
+    duration: _parseDuration( duration || '' ),
+    author: {
+      name: author.content,
+      url: authorUrl ? TEMPLATES.YT + authorUrl : ''
+    }
+  }
 }
 
 function _parsePlaylistLastUpdateTime ( lastUpdateLabel ) {
