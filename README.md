@@ -1,23 +1,25 @@
-[![npm](https://img.shields.io/npm/v/yt-search.svg?maxAge=3600)](https://www.npmjs.com/package/yt-search)
-[![npm](https://img.shields.io/npm/dm/yt-search.svg?maxAge=3600)](https://www.npmjs.com/package/yt-search)
-[![npm](https://img.shields.io/npm/l/yt-search.svg?maxAge=3600)](https://www.npmjs.com/package/yt-search)
-![mac](https://github.com/talmobi/yt-search/actions/workflows/mac-nodejs.yml/badge.svg?branch=master)
-![ubuntu](https://github.com/talmobi/yt-search/actions/workflows/ubuntu-nodejs.yml/badge.svg?branch=master)
-![windows](https://github.com/talmobi/yt-search/actions/workflows/windows-nodejs.yml/badge.svg?branch=master)
+# yt-search
 
-#  yt-search
-simple youtube search API and CLI
+YouTube search API and command-line tool. This repository is based on [talmobi/yt-search](https://github.com/talmobi/yt-search), originally created by Talmo Christian.
 
-![](https://thumbs.gfycat.com/ContentShockingCuttlefish-size_restricted.gif)
+## What changed
+
+- Fixed `Header overflow` errors in YouTube searches and video lookups by increasing the response header limit for requests made by this library.
+- Added support for YouTube’s newer playlist layout, including video titles, durations, thumbnails, and channel links.
+- Added a playlist parser regression test and updated live tests for current YouTube playlists and channel results.
 
 ## Installation
+
 ```bash
-npm install yt-search # local module usage
+git clone https://github.com/2MPP/yt-search.git
+cd yt-search
+npm install
+npm run build
 ```
 
 ## Easy to use
 ```javascript
-const yts = require( 'yt-search' )
+const yts = require( './' )
 const r = await yts( 'superman theme' )
 
 const videos = r.videos.slice( 0, 3 )
@@ -79,7 +81,7 @@ https://runkit.com/talmobi/runkit-npm-yt-search-playlist
 
 ## CLI Usage (interactive)
 ```bash
-yt-search superman theme
+node bin/cli.js superman theme
 ```
 
 If you have `mpv` installed, yt-search can directly play yt videos (or audio only)
