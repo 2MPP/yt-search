@@ -1,8 +1,9 @@
 {
-  "name": "yt-search",
-  "version": "2.13.1",
+  "name": "@2mpp/yt-search",
+  "version": "2.13.3",
   "description": "search youtube",
   "main": "dist/yt-search.js",
+  "types": "index.d.ts",
   "bin": {
     "yt-search": "bin/cli.js",
     "yt-search-video": "bin/mpv_video.sh",
@@ -10,7 +11,8 @@
   },
   "files": [
     "bin/**.*",
-    "dist/yt-search.js"
+    "dist/yt-search.js",
+    "index.d.ts"
   ],
   "scripts": {
     "debug": "debug=1 node src/index.js --silent",
@@ -35,8 +37,8 @@
   },
   "dependencies": {
     "async.parallellimit": "~0.5.2",
-    "cheerio": "^1.0.0-rc.10",
     "boolstring": "~2.0.1",
+    "cheerio": "^1.0.0-rc.10",
     "human-time": "0.0.2",
     "jsonpath-plus": "~10.3.0",
     "minimist": "~1.2.5",
