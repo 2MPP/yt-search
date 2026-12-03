@@ -197,7 +197,7 @@ test( 'make sure CLI runs', function ( t ) {
 
   spawn.on('close', function () {
     const output = buffer.toString().trim()
-    t.equal( output, 'yt-search: ' + pkg.version, 'cli -v OK' )
+    t.equal( output, `${pkg.name}: ${pkg.version}`, 'cli -v OK' )
   } )
 } )
 
