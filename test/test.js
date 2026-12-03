@@ -1,7 +1,5 @@
 let yts = require( '../dist/yt-search.js' )
 
-const lsp = require( 'looks-same-plus' )
-
 const fs = require( 'fs' )
 const path = require( 'path' )
 
@@ -44,9 +42,104 @@ yts = async function ( o, c ) {
 }
 
 const test = require( 'tape' )
+const liveTest = process.argv.includes( '--offline' ) ? test.skip : test
 const CHANNEL_SEARCH_FILTER = 'EgIQAg%253D%253D'
 
-test( 'basic search', function ( t ) {
+test( 'package API reads search, video, and playlist pages', async function ( t ) {
+  const http = require( 'http' )
+  const https = require( 'https' )
+  const { once } = require( 'events' )
+  const { promisify } = require( 'util' )
+  const { gzipSync } = require( 'zlib' )
+
+  const videoId = '_JzeIf1zT14'
+  const listId = 'PLSwcuYF4r6MJHkUVYbDAekT7j0FvZ_B4X'
+  const title = 'Example video'
+  const searchData = {
+    itemSectionRenderer: {
+      contents: [
+        { videoRenderer: {
+          videoId,
+          title: { simpleText: title },
+          lengthText: { simpleText: '2:27' },
+          viewCountText: { simpleText: '123 views' }
+        } },
+        { videoRenderer: {
+          videoId: 'live-example',
+          title: { simpleText: 'Example live stream' },
+          viewCountText: { runs: [ { text: '7 watching' } ] }
+        } },
+        { channelRenderer: {
+          channelId: 'example-channel',
+          title: { simpleText: 'Example channel' },
+          navigationEndpoint: { browseEndpoint: { canonicalBaseUrl: '/@Example' } }
+        } }
+      ]
+    }
+  }
+  const videoData = {
+    currentVideoEndpoint: { watchEndpoint: { videoId } },
+    videoPrimaryInfoRenderer: { title: { simpleText: title } }
+  }
+  const playerData = { videoDetails: { lengthSeconds: '147', viewCount: '123', shortDescription: 'Example description' } }
+  const playlistPage = fs.readFileSync( path.join( __dirname, 'stage/playlist-no-views.response-html' ) )
+  const script = ( name, data ) => '<script>var ' + name + ' = ' + JSON.stringify( data ) + ';</script>'
+  const pages = new Map( [
+    [ '/results', gzipSync( script( 'ytInitialData', searchData ) ) ],
+    [ '/watch', gzipSync( script( 'ytInitialData', videoData ) + script( 'ytInitialPlayerResponse', playerData ) ) ],
+    [ '/playlist', gzipSync( playlistPage ) ]
+  ] )
+
+  const requests = []
+  const server = http.createServer( function ( req, res ) {
+    const url = new URL( req.url, 'http://127.0.0.1' )
+    requests.push( url )
+    const body = pages.get( url.pathname )
+    if ( !body ) return res.writeHead( 404 ).end()
+    res.writeHead( 200, {
+      'content-type': 'text/html; charset=utf-8',
+      'content-encoding': 'gzip',
+      'x-fixture-padding': 'x'.repeat( 18 * 1024 )
+    } )
+    res.end( body )
+  } )
+
+  const get = https.get
+  try {
+    server.listen( 0, '127.0.0.1' )
+    await once( server, 'listening' )
+    const origin = 'http://127.0.0.1:' + server.address().port
+    https.get = function ( url, options, callback ) {
+      t.equal( url.hostname, 'www.youtube.com', 'request targets YouTube' )
+      return http.get( new URL( url.pathname + url.search, origin ), options, callback )
+    }
+
+    const results = await promisify( _yts )( videoId )
+    t.equal( results.videos[ 0 ]?.videoId, videoId, 'callback search returns video ID' )
+    t.equal( results.videos[ 0 ]?.duration.seconds, 147, 'search result duration' )
+    t.equal( results.videos.length, 1, 'live streams stay out of regular video results' )
+    t.equal( results.live[ 0 ]?.watching, 7, 'live viewer count' )
+    t.equal( results.channels[ 0 ]?.url, 'https://youtube.com/@Example', 'channel URL' )
+
+    const video = await _yts( { videoId } )
+    t.equal( video.videoId, videoId, 'promise lookup returns video ID' )
+    t.equal( video.title, title, 'video title' )
+    t.equal( video.duration.timestamp, '2:27', 'video lookup duration' )
+
+    const playlist = await _yts( { listId } )
+    t.equal( playlist.listId, listId, 'playlist lookup returns playlist ID' )
+    t.equal( playlist.videos.length, 7, 'playlist includes its video entries' )
+    t.deepEqual( requests.map( url => url.pathname ), [ '/results', '/watch', '/playlist' ], 'API makes one request to each route' )
+    t.equal( requests[ 0 ]?.searchParams.get( 'search_query' ), videoId, 'search URL contains query' )
+    t.equal( requests[ 1 ]?.searchParams.get( 'v' ), videoId, 'watch URL contains video ID' )
+    t.equal( requests[ 2 ]?.searchParams.get( 'list' ), listId, 'playlist URL contains list ID' )
+  } finally {
+    https.get = get
+    if ( server.listening ) await promisify( server.close.bind( server ) )()
+  }
+} )
+
+liveTest( 'basic search', function ( t ) {
   t.plan( 5 )
 
   yts( 'philip glass koyaanisqatsi', function ( err, r ) {
@@ -108,7 +201,7 @@ test( 'make sure CLI runs', function ( t ) {
   } )
 } )
 
-test( 'make sure no live streams show up in video results', function ( t ) {
+liveTest( 'make sure no live streams show up in video results', function ( t ) {
   t.plan( 2 )
 
   yts( 'minecraft LIVE', function ( err, r ) {
@@ -125,7 +218,7 @@ test( 'make sure no live streams show up in video results', function ( t ) {
   } )
 } )
 
-test( 'videos, playlists and users/channels', async function ( t ) {
+liveTest( 'videos, playlists and users/channels', async function ( t ) {
   t.plan( 3 )
 
   // Fri Oct 23 08:15:36 EEST 2020
@@ -144,7 +237,7 @@ test( 'videos, playlists and users/channels', async function ( t ) {
   t.ok( playlists.length > 0, 'playlists found' )
 } )
 
-test( 'find live streams', function ( t ) {
+liveTest( 'find live streams', function ( t ) {
   t.plan( 12 )
 
   yts( 'live streams', function ( err, r ) {
@@ -176,7 +269,7 @@ test( 'find live streams', function ( t ) {
   } )
 } )
 
-test( 'test order and relevance', function ( t ) {
+liveTest( 'test order and relevance', function ( t ) {
   t.plan( 2 )
 
   const opts = {
@@ -199,7 +292,7 @@ test( 'test order and relevance', function ( t ) {
   } )
 } )
 
-test( 'test non-en same top results and duration parsing', function ( t ) {
+liveTest( 'test non-en same top results and duration parsing', function ( t ) {
   t.plan( 4 )
 
   const opts = {
@@ -225,7 +318,7 @@ test( 'test non-en same top results and duration parsing', function ( t ) {
   } )
 } )
 
-test( 'search by video id', function ( t ) {
+liveTest( 'search by video id', function ( t ) {
   t.plan( 3 )
 
   const opts = {
@@ -235,17 +328,13 @@ test( 'search by video id', function ( t ) {
   yts( opts, function ( err, r ) {
     t.error( err, 'no errors OK!' )
 
-    for ( video of r.videos ) {
-      if ( video.videoId == opts.search ) {
-        t.ok( video.title.match( /josh.*jake.*hill.*rest.*piece.*lyric/i ), 'top result title matched!' )
-        t.ok( video.videoId, opts.search, 'top result video id matched!' )
-        break
-      }
-    }
+    const video = r?.videos.find( result => result.videoId === opts.search )
+    t.equal( video?.videoId, opts.search, 'search returned the requested video ID' )
+    t.ok( /josh.*jake.*hill.*rest.*piece.*lyric/i.test( video?.title ), 'video title matched' )
   } )
 } )
 
-test( 'video metadata by id', function ( t ) {
+liveTest( 'video metadata by id', function ( t ) {
   t.plan( 14 )
 
   yts( { videoId: 'e9vrfEoc8_g' }, function ( err, video ) {
@@ -279,10 +368,8 @@ test( 'video metadata by id', function ( t ) {
     }
     t.equal( video.uploadDate, '2009-7-27', 'uploadDate' )
 
-    // t.equal( video.ago, '14 years ago', 'agoText' )
-    t.equal( video.ago,
-      `${new Date(Date.now() - new Date('2009-7-27')).getFullYear() - 1970} years ago`
-      ,'agoText' )
+    const years = new Date( Date.now() - new Date( '2009-7-27' ) ).getFullYear() - 1970
+    t.ok( [ `${years} years ago`, `${years}y ago` ].includes( video.ago ), 'relative upload age' )
 
     // t.equal( video.author.id, 'Redmario2569', 'author id' )
     // t.equal( video.author.url, 'https://youtube.com/user/Redmario2569', 'author url' )
@@ -302,7 +389,7 @@ test( 'video metadata by id', function ( t ) {
   } )
 } )
 
-test( 'video metadata by faulty/non-existing id', function ( t ) {
+liveTest( 'video metadata by faulty/non-existing id', function ( t ) {
   t.plan( 1 )
 
   yts( { videoId: 'X9vrfEoc8_g' }, function ( err, video ) {
@@ -310,7 +397,7 @@ test( 'video metadata by faulty/non-existing id', function ( t ) {
   } )
 } )
 
-test( 'video metadata by id -ObdvMkCKws (special character "-" at beginning of id)', function ( t ) {
+liveTest( 'video metadata by id -ObdvMkCKws (special character "-" at beginning of id)', function ( t ) {
   t.plan( 7 )
 
   yts( { videoId: '-ObdvMkCKws' }, function ( err, video ) {
@@ -330,7 +417,7 @@ test( 'video metadata by id -ObdvMkCKws (special character "-" at beginning of i
   } )
 } )
 
-test( 'video metadata by id _JzeIf1zT14', function ( t ) {
+liveTest( 'video metadata by id _JzeIf1zT14', function ( t ) {
   t.plan( 13 )
 
   yts( { videoId: '_JzeIf1zT14' }, function ( err, video ) {
@@ -446,7 +533,7 @@ test( 'playlist video lockup renderer', function ( t ) {
   } )
 } )
 
-test( 'playlist metadata by id', function ( t ) {
+liveTest( 'playlist metadata by id', function ( t ) {
   t.plan( 15 )
 
   yts( { listId: 'PL7k0JFoxwvTbKL8kjGI_CaV31QxCGf1vJ' }, function ( err, playlist ) {
@@ -470,7 +557,7 @@ test( 'playlist metadata by id', function ( t ) {
   } )
 } )
 
-test( 'successfully parse metadata with hidden likes/dislikes sentiment bar', async function ( t ) {
+liveTest( 'successfully parse metadata with hidden likes/dislikes sentiment bar', async function ( t ) {
   // https://github.com/talmobi/yt-search/issues/68
   t.plan( 3 )
 
@@ -542,7 +629,7 @@ test( 'playlist metadata by id with no views', function ( t ) {
   }
 } )
 
-test( 'playlist metadata by id with 100+ items', function ( t ) {
+liveTest( 'playlist metadata by id with 100+ items', function ( t ) {
   t.plan( 15 )
 
   yts( { listId: 'PL67B0C9D86F829544' }, function ( err, playlist ) {
@@ -578,7 +665,7 @@ test( 'playlist metadata by id with 100+ items', function ( t ) {
   } )
 } )
 
-test( 'playlist metadata by faulty/non-existing id', function ( t ) {
+liveTest( 'playlist metadata by faulty/non-existing id', function ( t ) {
   t.plan( 1 )
 
   yts( { listId: 'XLhf_RSaUvUVvuJHpeiTvnk5n99rlRM' }, function ( err, playlist ) {
@@ -586,7 +673,7 @@ test( 'playlist metadata by faulty/non-existing id', function ( t ) {
   } )
 } )
 
-test( 'playlist metadata by unviewable id', function ( t ) {
+liveTest( 'playlist metadata by unviewable id', function ( t ) {
   t.plan( 1 )
 
   yts( { listId: 'RDGMEM_v2KDBP3d4f8uT-ilrs8fQ&' }, function ( err, playlist ) {
@@ -594,7 +681,7 @@ test( 'playlist metadata by unviewable id', function ( t ) {
   } )
 } )
 
-test( 'search results: playlist', function ( t ) {
+liveTest( 'search results: playlist', function ( t ) {
   t.plan( 6 )
 
   yts( 'superman theme list', function ( err, r ) {
@@ -695,7 +782,7 @@ test.skip( 'search results richGridRenderer: playlist', function ( t ) {
   }
 } )
 
-test( 'search results: channel', function ( t ) {
+liveTest( 'search results: channel', function ( t ) {
   t.plan( 6 )
 
   yts( 'PewDiePie', function ( err, r ) {
@@ -714,7 +801,7 @@ test( 'search results: channel', function ( t ) {
   } )
 } )
 
-test( 'search results: channel updates (baseUrl,id,about,verified) | PR77 @TOXIC-DEVIL', function ( t ) {
+liveTest( 'search results: channel updates (baseUrl,id,about,verified) | PR77 @TOXIC-DEVIL', function ( t ) {
   // https://github.com/talmobi/yt-search/pull/77
   t.plan( 6 + 6 )
 
@@ -746,7 +833,7 @@ test( 'search results: channel updates (baseUrl,id,about,verified) | PR77 @TOXIC
   } )
 } )
 
-test( 'search results: channel sub count', function ( t ) {
+liveTest( 'search results: channel sub count', function ( t ) {
   t.plan( 5 )
 
   yts( 'minecraft mojang channel', function ( err, r ) {
@@ -762,7 +849,7 @@ test( 'search results: channel sub count', function ( t ) {
   } )
 } )
 
-test( 'search results: all', function ( t ) {
+liveTest( 'search results: all', function ( t ) {
   t.plan( 2 )
 
   yts( 'minecraft', function ( err, r ) {
@@ -776,7 +863,7 @@ test( 'search results: all', function ( t ) {
   } )
 } )
 
-test( 'search "王菲 Faye Wong"', function ( t ) {
+liveTest( 'search "王菲 Faye Wong"', function ( t ) {
   t.plan( 6 )
 
   yts( { query: '王菲 Faye Wong', sp: CHANNEL_SEARCH_FILTER }, function ( err, r ) {
@@ -807,7 +894,7 @@ test( 'search "王菲 Faye Wong"', function ( t ) {
   } )
 } )
 
-test( 'long video correct seconds & timestamp | #issue49', function ( t ) {
+liveTest( 'long video correct seconds & timestamp | #issue49', function ( t ) {
   // ref: https://github.com/talmobi/yt-search/issues/49
   t.plan( 3 )
 
@@ -825,7 +912,7 @@ test( 'long video correct seconds & timestamp | #issue49', function ( t ) {
   } )
 } )
 
-test( 'test promise support ( search by video id )', async function ( t ) {
+liveTest( 'test promise support ( search by video id )', async function ( t ) {
   t.plan( 2 )
 
   const opts = {
@@ -834,16 +921,12 @@ test( 'test promise support ( search by video id )', async function ( t ) {
 
   const r = await yts( opts )
 
-  for ( video of r.videos ) {
-    if ( video.videoId == opts.search ) {
-      t.ok( video.title.match( /josh.*jake.*hill.*rest.*piece.*lyric/i ), 'top result title matched!' )
-      t.ok( video.videoId, opts.search, 'top result video id matched!' )
-      break
-    }
-  }
+  const video = r.videos.find( result => result.videoId === opts.search )
+  t.equal( video?.videoId, opts.search, 'search returned the requested video ID' )
+  t.ok( /josh.*jake.*hill.*rest.*piece.*lyric/i.test( video?.title ), 'video title matched' )
 } )
 
-test( 'search title and video metadata title are the same', async function ( t ) {
+liveTest( 'search title and video metadata title are the same', async function ( t ) {
   // ref: https://github.com/talmobi/yt-search/issues/50
   t.plan( 2 )
 
