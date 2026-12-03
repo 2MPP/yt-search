@@ -105,9 +105,14 @@ yts( opts, function ( err, playlist ) {
 [ytsr](https://www.npmjs.com/package/ytsr)
 
 ## Test
+
+Build the package and run the offline checks used by GitHub Actions and `npm publish`.
+
 ```
 npm test
 ```
+
+Run the live YouTube checks separately with `npm run test:live`. These checks depend on current search results and playlist contents.
 
 ## Development / Debugging
 Modify `debug.js` by adding another mXX function and calling it at the top.

@@ -17,7 +17,8 @@
     "build": "npm run build:src",
     "build:src": "browserify --node --no-bundle-external --standalone ytSearch -t [ babelify --presets [ @babel/preset-env ] ] src/index.js -o dist/yt-search.js 2>&1 | wooster",
     "prepublishOnly": "npm test",
-    "test:production": "node test/test.js | faucet",
+    "test:production": "node test/test.js --offline | faucet",
+    "test:live": "npm run build && node test/test.js | faucet",
     "test:util": "node test/test-get-scripts.js",
     "test:dev": "cross-env debug=1 test_yt_search=1 node test/test.js",
     "test": "npm run test:util && npm run build && npm run test:production"
